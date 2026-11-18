@@ -848,7 +848,7 @@ def rule_sections(th, kind, vals, chars=None, revise=False, voice=None, words=No
                         + ("- 발표 원고는 소리 내어 읽는 줄만 센다. 빈 줄과 각 줄 앞뒤 공백, 장 표시, 예상 시간 줄과 그 앞뒤 안내는 뺀다.\n"
                            if kind == "script" else "") +
                         "- 글자수는 본문에 적지 않는다. 알릴 때는 본문이 끝난 뒤 답에 따로 적는다.\n"
-                        "- AI 가 센 글자수는 틀리기 쉽다. 제출 전에 글자수 세기 도구로 다시 잰다."))
+                        "- AI 가 센 글자수는 틀리기 쉽다. 제출 전에 글자수 세기 도구로 다시 센다."))
     if voice:
         out.append(("내 문체", f"{VOICE_HEAD}\n\n{voice}"))
     return out
@@ -2937,8 +2937,8 @@ def check_hint_text(a):
     if a.revise:
         cmd.append("--revise")
     line = " ".join(shlex.quote(x) for x in cmd)
-    return ("\n---\n\n다 쓴 본문은 답으로 내기 전에 아래 명령으로 잰다. 다른 명령과 잇지 않고 따로 부른다. "
-            "본문을 파일로 썼으면 `-` 자리에 파일 경로를 넘긴다. ✗ 가 나오면 한 번 고쳐 쓰고 다시 잰다.\n\n"
+    return ("\n---\n\n다 쓴 본문은 답으로 내기 전에 아래 명령으로 검사한다. 다른 명령과 잇지 않고 따로 부른다. "
+            "본문을 파일로 썼으면 `-` 자리에 파일 경로를 넘긴다. ✗ 가 나오면 한 번 고쳐 쓰고 다시 검사한다.\n\n"
             f"```sh\n{line} <<'EOF'\n(본문 전체)\nEOF\n```\n")
 
 
