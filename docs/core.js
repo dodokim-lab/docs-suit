@@ -97,19 +97,21 @@
       if (words && Object.keys(words).length) {
         out.push(["표기 · 용어집", WORDS_HEAD + "\n\n" + Object.entries(words).map(([w, r]) => `- ${w} → ${r}`).join("\n")]);
       }
-      const talk = T.composeOrder.filter((axis) => vals[axis][0] === null);
+      const talk = T.composeOrder.filter((axis) => vals[axis][0] === null && !(axis === "length" && chars));
       if (talk.length) {
         out.push(["대화로 정하기", `정하지 않은 축: ${talk.map((axis) => T.axes[axis].label).join(", ")}\n\n` + T.talk]);
       }
       for (const axis of T.composeOrder) {
         const v = vals[axis][0];
-        if (v === "template" || v === null) continue;
+        if ((v === "template" || v === null) && !(axis === "length" && chars)) continue;
         if (axis === "visual-deck" && kind !== "slides") continue;
         if (axis === "visual-doc" && vals.markup[0] !== "html") continue;
-        out.push([`${T.axes[axis].label} · ${label(axis, v)}`, T.rules[`${axis}/${v}`]]);
+        if (v !== "template" && v !== null) out.push([`${T.axes[axis].label} · ${label(axis, v)}`, T.rules[`${axis}/${v}`]]);
         if (axis === "length" && chars) {
           out.push([`글자수 · 공백 포함 ${chars}자 이내`,
             `- 본문은 공백 포함 ${chars}자를 넘기지 않는다. 넘치면 근거가 약한 문장부터 뺀다.\n` +
+            "- 제목, 표, 인용, 코드의 내용과 서식 기호도 원문 그대로 센다. 공백과 줄바꿈은 각각 한 자로 세고 문서 앞뒤의 빈 줄만 뺀다.\n" +
+            (kind === "script" ? "- 발표 원고는 소리 내어 읽는 줄만 센다. 빈 줄과 각 줄 앞뒤 공백, 장 표시, 예상 시간 줄과 그 앞뒤 안내는 뺀다.\n" : "") +
             "- 글자수는 본문에 적지 않는다. 알릴 때는 본문이 끝난 뒤 답에 따로 적는다.\n" +
             "- AI 가 센 글자수는 틀리기 쉽다. 제출 전에 글자수 세기 도구로 다시 잰다."]);
         }

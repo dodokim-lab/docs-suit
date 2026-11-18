@@ -827,22 +827,26 @@ def rule_sections(th, kind, vals, chars=None, revise=False, voice=None, words=No
         out.append((f"문서 종류 · {th.kinds[kind]['label']}", _body(th.kind_path(kind))))
     if words:
         out.append(("표기 · 용어집", words_section(words)))
-    talk = [axis for axis in COMPOSE_ORDER if vals[axis][0] is None]
+    talk = [axis for axis in COMPOSE_ORDER if vals[axis][0] is None and not (axis == "length" and chars)]
     if talk:
         out.append(("대화로 정하기", f"정하지 않은 축: {', '.join(th.axes[ax]['label'] for ax in talk)}\n\n"
                     + _body(th.root / "talk.md")))
     for axis in COMPOSE_ORDER:
         value, _ = vals[axis]
-        if value in (TEMPLATE, None):
+        if value in (TEMPLATE, None) and not (axis == "length" and chars):
             continue
         if axis == "visual-deck" and kind != "slides":
             continue
         if axis == "visual-doc" and vals["markup"][0] != "html":
             continue
-        out.append((f"{th.axes[axis]['label']} · {th.label(axis, value)}", _body(th.rule_path(axis, value))))
+        if value not in (TEMPLATE, None):
+            out.append((f"{th.axes[axis]['label']} · {th.label(axis, value)}", _body(th.rule_path(axis, value))))
         if axis == "length" and chars:
             out.append((f"글자수 · 공백 포함 {chars}자 이내",
                         f"- 본문은 공백 포함 {chars}자를 넘기지 않는다. 넘치면 근거가 약한 문장부터 뺀다.\n"
+                        "- 제목, 표, 인용, 코드의 내용과 서식 기호도 원문 그대로 센다. 공백과 줄바꿈은 각각 한 자로 세고 문서 앞뒤의 빈 줄만 뺀다.\n"
+                        + ("- 발표 원고는 소리 내어 읽는 줄만 센다. 빈 줄과 각 줄 앞뒤 공백, 장 표시, 예상 시간 줄과 그 앞뒤 안내는 뺀다.\n"
+                           if kind == "script" else "") +
                         "- 글자수는 본문에 적지 않는다. 알릴 때는 본문이 끝난 뒤 답에 따로 적는다.\n"
                         "- AI 가 센 글자수는 틀리기 쉽다. 제출 전에 글자수 세기 도구로 다시 잰다."))
     if voice:
@@ -1452,9 +1456,17 @@ def check_doc(doc, vals, chars, kind=None, th=None, words=None):
         ratio = sum(1 for ln in lines if re.match(LIST_MARK, ln)) / len(lines)
         ok = ratio >= 0.3 if pick("voice") in ("bullet", "gov") else ratio <= 0.5
         out.append(("voice", ok, f"목록 줄 {ratio:.0%}"))
-    size = len("\n".join(spoken_lines(lines) if kind == "script" else lines))
-    limit = int(chars * 1.1) if chars else None if kind == "slides" else LENGTH_LIMIT.get(pick("length"))
-    if limit:
+    if chars is not None:
+        # 명시한 한도는 원문 전체로 잰다. 어법 검사용 body_lines 는 표와 제목, 인용을 빼므로 쓰지 않는다.
+        length_lines = doc.splitlines()
+        if kind == "script":
+            length_lines = spoken_lines([ln.strip() for ln in length_lines if ln.strip()])
+        size = len("\n".join(length_lines).strip("\n"))
+        limit = chars
+    else:
+        size = len("\n".join(spoken_lines(lines) if kind == "script" else lines))
+        limit = None if kind == "slides" else LENGTH_LIMIT.get(pick("length"))
+    if limit is not None:
         out.append(("length", size <= limit, f"{size}자, 한도 {limit}자"))
     # 서식 없음 문서의 굵은 글씨는 출력 형식 검사가 잡는다. 한 원인으로 ✗ 가 두 줄 나오지 않게 강조는 건너뛴다.
     if pick("emphasis") == "none" and not (th and pick("markup") == "plain"):
@@ -4068,6 +4080,20 @@ def selftest_usage(th, check, quiet):
     check({"passive2", "spelling", "secret"} <= found, f"보여집니다, 배울께요, 덜 가린 비밀번호를 놓친다: {sorted(found)}")
     check("tells:count-soft" in {n for n, *_ in suggest_doc(th, "표본을 둘로 나눈다. 이 둘을 견준다.\n", neutral)},
           "단위 없이 센 수사를 제안으로 보이지 않는다")
+    # 주제어, 실제 조사 계획, 비수량 표현은 문장 자체의 오류가 아니다.
+    for doc in ("우리는 하나다.", "금새를 알아본 뒤 물건을 샀다.", "금새가 올랐다.",
+                "좋은 질문을 만드는 방법을 연구했다.", "AI 언어 모델의 오류를 분석했다.",
+                "표본을 늘려 결과를 알아보겠습니다.", "궁금한 점이 있으면 담당 부서로 문의한다.",
+                "관리자는 기록을 내려받을 수 있습니다. 백업을 권장한다."):
+        check(not errors(doc), f"정상 표현을 문장 규칙의 ✗ 로 잡는다: {doc} → {sorted(errors(doc))}")
+    topics = "좋은 질문을 만드는 방법과 AI 언어 모델의 오류를 연구했다.\n" * 2
+    check("meta" not in {n for n, _, _ in tells_found(th, topics, neutral)}, "주제어를 예고와 인사로 센다")
+    for doc, name in (("원인은 셋이다. 대안은 둘이다.", "count"),
+                      ("자세히 알아보겠습니다. 함께 살펴보겠습니다.", "meta")):
+        check(not errors(doc) and f"tells:{name}" in {n for n, *_ in suggest_doc(th, doc, neutral)},
+              f"문맥을 보고 고를 표현의 반복을 제안으로 보이지 않는다: {name}")
+        check(name not in {n for n, _, _ in tells_found(th, doc.split('. ')[0] + '.', neutral)},
+              f"반복하지 않은 표현까지 제안한다: {name}")
     check(shlex.split(engine_run()) == ["python3", str(HERE / "suit.py")], "엔진 명령의 경로를 셸이 한 낱말로 읽지 못한다")
 
     class Tty(io.StringIO):
@@ -4487,6 +4513,29 @@ def selftest(th):
           f"본문 검사가 어법, 강조, 분량을 다르게 잰다: {got}")
     got = {ax: ok for ax, ok, _ in check_doc("간다. 본다. 한다. 쓴다.\n" * 40, vals, 100)}
     check(got.get("register") is False and got.get("length") is False, f"본문 검사가 어법이나 글자수 한도를 놓친다: {got}")
+    for size in (99, 100, 101, 105):
+        got = {k: (ok, value) for k, ok, value in check_doc("가" * size, vals, 100)}
+        check(got.get("length") == (size <= 100, f"{size}자, 한도 100자"),
+              f"명시한 글자수 한도를 정확히 재지 않는다: {got.get('length')}")
+    # 명시한 한도에서는 표, 제목, 인용, 코드와 줄바꿈도 원문 그대로 센다.
+    for doc, script_size in (("| 항목 | 값 |\n| --- | --- |\n| 목적 | " + "가" * 100 + " |", 134),
+                             ("# " + "가" * 100, 102), ("> " + "가" * 100, 102),
+                             ("```text\n" + "가" * 100 + "\n```", 112),
+                             ("가" * 50 + "\n\n" + "나" * 49, 100), (" " + "가" * 99 + " ", 99)):
+        for kind in (None, "spec", "slides", "script"):
+            got = {k: (ok, value) for k, ok, value in check_doc(doc, vals, 100, kind)}
+            expected = script_size if kind == "script" else len(doc)
+            check(got.get("length") == (expected <= 100, f"{expected}자, 한도 100자"),
+                  f"명시한 한도에서 내용을 빼고 센다: {kind} {got.get('length')}")
+    got = {k: (ok, value) for k, ok, value in check_doc("\r\n가\r\n\r\n나\r\n", vals, 4)}
+    check(got.get("length") == (True, "4자, 한도 4자"), f"줄바꿈을 한 자로 세지 않는다: {got.get('length')}")
+    got = {k: (ok, value) for k, ok, value in check_doc("가" * 1501, vals, None)}
+    check(got.get("length") == (False, "1501자, 한도 1500자"), "짧게의 어림 한도가 달라졌다")
+    check("length" not in {k for k, _, _ in check_doc("가" * 4000, vals, None, "slides")},
+          "글자수를 지정하지 않은 발표 자료에 한도를 건다")
+    for text in (compose(th, chars=100, talk=True)[0], review(th, chars=100, talk=True)):
+        check("## 글자수 · 공백 포함 100자 이내" in text or "## 채점 기준 · 글자수 · 공백 포함 100자 이내" in text,
+              "문서 종류와 분량 축이 없는 글의 글자수 한도를 지침에서 빠뜨린다")
     # 발표 원고는 읽는 줄만 센다. 앞 안내와 끝의 채울 곳 목록, 장 표시, 예상 시간 줄은 분량에 넣지 않는다.
     talk = "안내 " * 60 + "\n\n[1장 · 도입]\n\n" + "발표합니다. " * 10 + "\n\n예상 시간 30초\n\n채울 항목\n" + "목록 " * 60
     sized = {k: v for k, ok, v in check_doc(talk, vals, 100, "script")}
@@ -4516,7 +4565,8 @@ def selftest(th):
                 bad = [n for n, _, ex in tells_found(th, _sample(th.rule_path(axis, v)), neutral)
                        if th.tells[n]["layer"] == "error"]
                 check(not bad, f"보기에서 문장 규칙 {bad} 가 걸린다: {axis}/{v}.md")
-        bad_doc = ("이 일은 단순한 지연을 넘어 구조의 문제다 — 원인은 셋이다.\n판단되어진다. 자세히 알아보겠습니다.\n"
+        bad_doc = ("이 일은 단순한 지연을 넘어 구조의 문제다 — 원인은 셋이다. 대안은 둘이다.\n"
+                   "판단되어진다. 자세히 알아보겠습니다. 함께 살펴보겠습니다.\n"
                    "[이름] 님께 보낸다. password: hunter22\n")
         found = {n for n, _, _ in tells_found(th, bad_doc, neutral)}
         check({"dash", "passive2", "meta", "count", "placeholder", "secret", "beyond"} <= found,
@@ -4565,8 +4615,8 @@ def selftest(th):
         check(got.get("kind", (True, ""))[0] is False and "비목표" in got["kind"][1], f"틀이 정한 절이 빠진 것을 잡지 못한다: {got}")
         check(all(check_hint(th, k, vals) for k in CHECK_HINT if k in vals or not isinstance(CHECK_HINT[k], dict)),
               "check 가 틀린 축에 붙일 안내를 만들지 못한다")
-        got = {k: ok for k, ok, _ in check_doc("원인은 셋이다.\n", neutral, None, None, th)}
-        check(got.get("tells:count") is False and "tells" not in got, f"문장 규칙에 걸린 것을 따로 남기지 않는다: {got}")
+        got = {k: ok for k, ok, _ in check_doc("결과가 보여진다.\n", neutral, None, None, th)}
+        check(got.get("tells:passive2") is False and "tells" not in got, f"문장 규칙에 걸린 것을 따로 남기지 않는다: {got}")
         found = {n for n, _, _ in tells_found(th, "일이 잘 됬다. 몇일 걸린다. 내일 할께요. 할수 있다. 갈때 본다.\n"
                                                   "회의를 통해 정했다. 일정을 정함에 있어서 늦었다. 방법을 통해 줄였다. 슬롯에 있어서 바뀐다.\n", neutral)}
         check({"spelling", "spacing", "translated"} <= found, f"맞춤법, 띄어쓰기, 번역투를 놓친다: {sorted(found)}")
