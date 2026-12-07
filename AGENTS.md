@@ -21,6 +21,7 @@ docs-suit 를 고치는 사람과 AI 에이전트가 읽는 작업 규칙이다.
 | `themes/ko/sprites/<부위>/<값>.txt` | 도트 그림 부품. 기본 몸(`base`) 위에 옷(`top`), 머리(`hair`), 소품(`prop`) 순으로 겹친다. 모두 같은 크기다 |
 | `tools/issue-key.py` | 관리자가 승급 키를 만드는 도구. 개인 키는 저장소 밖 `~/.config/docs-suit-admin/` 에 둔다 |
 | `tools/contrib-eval.py` | 외부 기여 PR 을 판정하고 처리한다. `.github/workflows/contrib.yml` 이 main 의 코드로 부르고, PR 의 파일은 실행하지 않고 데이터로만 읽는다 |
+| `tools/traffic.py` | 관리자가 저장소 방문 숫자를 날마다 쌓는 도구. GitHub 은 14일 치만 보여 줘서 `schedule` 로 launchd 에 하루 한 번 `snapshot` 을 건다. 숫자는 저장소 밖 `~/.config/docs-suit-admin/traffic/` 에 쌓이고, GoatCounter API 토큰을 그 옆에 두면 웹 버전의 숫자도 함께 받는다 |
 | `tools/readme-art.py` | README 의 캐릭터 그림 `docs/readme/characters.svg` 를 엔진의 그림 함수로 다시 그린다. 부품이나 `look.yaml` 의 보상을 바꾸면 돌린다 |
 | `docs/` | 웹 화면. 대시보드(`index.html`, `dashboard.js`)가 캐릭터(`character.html`, `character.js`)와 캐릭터 설정(`create.html`, `create.js`), 테마 설정(`theme.html`, `app.js`) 세 탭을 품는다. 웹 판에서는 `index.html` 이 대시보드 대신 써 보기(`try.html`, `try.js`)로 바로 넘기고, 써 보기는 옛 게임 풍 모양(`retro.css`)과 머리 맵(`map.js`), 제목 글꼴(`fonts/`)을 더 얹는다. 화면은 모두 `style.css` 를 함께 쓴다. `core.js` 가 조립과 캐릭터 그림, 슬롯 파일 쓰기를 하고 `themes.json` 은 `suit.py bundle` 이 만든다. `local.js` 는 `suit.py serve` 로 띄웠을 때만 켜져 바로 적용하게 한다 |
 | `tests/parity.js` | 웹과 엔진의 조립 결과를 견준다 |

@@ -1200,7 +1200,8 @@ ENDING = (("polite", "합쇼체", ("니다", "니까", "십시오")), ("haeyo", 
 UNRESOLVED = re.compile(r"(?<!`)\[확인 필요|`\[확인 필요:\s*[^\]`…\s][^\]`]*\]`")
 CHECK_HINT = {"register": "{want} 로 맞춘다",
               "voice": {"bullet": "줄글을 목록으로 나눈다", "prose": "목록을 줄글로 푼다", "gov": "줄글을 □ ○ - 기호 항목으로 나눈다"},
-              "length": "한도 안으로 줄인다", "emphasis": "굵은 글씨를 뺀다",
+              "length": ("한 번에 한도 밑으로 줄인다. 빼면 안 되는 내용이라 줄일 수 없으면 check 에만 --set 이나 --chars 를 바꿔 넘기지 말고 "
+                         "사용자에게 묻는다. 길게 써도 된다고 하면 compose 와 check 에 함께 --set length=full 을 붙인다"), "emphasis": "굵은 글씨를 뺀다",
               "markup": "마크다운 기호를 빼고 줄바꿈과 짧은 소제목으로 나눈다", "kind": "틀이 정한 절을 더한다",
               "words": "용어집의 오른쪽 말로 바꾼다"}
 
@@ -1479,7 +1480,8 @@ def check_doc(doc, vals, chars, kind=None, th=None, words=None):
                                         ("표", any(ln.startswith("|") for ln in raw)), ("코드 블록", "```" in doc)) if hit]
         out.append(("markup", not marks, ", ".join(marks) + " 있음" if marks else "마크다운 기호 없음"))
     if kind in th.must:
-        missing = [w for w in th.must[kind] if w not in doc]
+        # "빠른 시작|사용법" 처럼 | 로 다른 이름을 둘 수 있다. 하나라도 있으면 그 절이 있는 것으로 보고, 빠졌을 때는 첫 이름을 알린다
+        missing = [w.split("|")[0] for w in th.must[kind] if not any(x in doc for x in w.split("|"))]
         out.append(("kind", not missing, "빠짐: " + ", ".join(missing) if missing else "다 있음"))
     if words:
         found = words_found(doc, words)
@@ -1497,7 +1499,10 @@ def check_label(th, key):
     return CHECK_LABEL.get(key, key)
 
 
-def check_hint(th, axis, vals):
+def check_hint(th, axis, vals, chars=None):
+    if axis == "length" and chars:
+        # 사용자가 말한 글자수는 바꿀 수 없는 한도라서 길게 쓰는 길을 안내하지 않는다
+        return "한 번에 한도 밑으로 줄인다. 사용자가 정한 한도라 --chars 를 바꾸지 않는다"
     if axis.startswith("tells:"):
         return th.tells.get(axis[6:], {}).get("hint", "")
     hint = CHECK_HINT[axis]
@@ -1915,8 +1920,19 @@ def compare_line(prev, how, checks, hints, left):
     return f"· {where}와 견줌: " + ", ".join(parts)
 
 
-def record_check(th, name, src, text, kind, checks, left, warn=lambda m: None, hints=0):
-    """캐릭터 키우기가 켜져 있으면 기록 한 줄을 남기고 성장 줄을 돌려준다. 꺼져 있거나 슬롯이 없으면 None."""
+def checked_values(vals, checks, chars=None, sets=None):
+    """성장 기록에 남길 검사 조건. 잰 축의 값과 명시한 글자수, 인자로 바꾼 축 이름만 남기고 본문은 남기지 않는다."""
+    out = {"vals": {ax: vals[ax][0] for ax, _, _ in checks if ax in vals and vals[ax][0]}}
+    if chars:
+        out["limit"] = chars
+    if sets:
+        out["set"] = sorted(sets)
+    return out
+
+
+def record_check(th, name, src, text, kind, checks, left, warn=lambda m: None, hints=0, used=None):
+    """캐릭터 키우기가 켜져 있으면 기록 한 줄을 남기고 성장 줄을 돌려준다. 꺼져 있거나 슬롯이 없으면 None.
+    used 는 checked_values 가 만든 검사 조건이다. 한도를 바꿔 다시 검사했는지 나중에 가릴 수 있게 남긴다."""
     slot_data = read_slot(profile_path(name), warn)
     if not growth_on(slot_data):
         return None
@@ -1925,7 +1941,7 @@ def record_check(th, name, src, text, kind, checks, left, warn=lambda m: None, h
     entry = {"v": 1, "at": datetime.now().isoformat(timespec="minutes"), "doc": doc_key(src, text), "kind": kind,
              "class": slot_class(slot_data),
              "checks": {axis: ok for axis, ok, _ in checks}, "hints": hints, "unresolved": left,
-             "chars": len("\n".join(body_lines(text)))}
+             "chars": len("\n".join(body_lines(text))), **(used or {})}
     append_private(path, json.dumps(entry, ensure_ascii=False) + "\n")
     keys = key_tiers(promote_keys(warn))
     return growth_line(th, growth_state(th, entries, keys), growth_state(th, entries + [entry], keys), entry["doc"], kind,
@@ -2334,7 +2350,7 @@ description: 문서를 쓰거나 다듬거나 검토할 때 docs-suit 테마를 
    (본문 전체)
    EOF
    ```
-   `✗` 가 나온 줄이 있으면 그 줄이 말하는 대로 한 번 고쳐 쓰고 같은 명령을 다시 부른다. `△` 는 제안이다. 본문을 보고 고칠 만한 것만 고치고, 고치지 않아도 검사는 통과다. 답에 보이는 본문은 마지막으로 검사에 넘긴 본문과 글자 하나까지 같게 둔다. 보일 때 제목을 굵게 바꾸는 식으로 손대지 않는다. 출력에 `성장:` 으로 시작하는 줄이 있으면 본문과 떨어뜨려 답의 맨 끝에 그 줄만 그대로 옮긴다. 이 줄은 check 만 만들 수 있으니 지어내지 않고, 문서 본문에도 넣지 않는다. `[확인 필요: …]` 표시가 남았으면 모아서 보여 준다.
+   `✗` 가 나온 줄이 있으면 그 줄이 말하는 대로 한 번 고쳐 쓰고 같은 명령을 다시 부른다. 검사를 통과하려고 compose 에 넘기지 않은 `--set` 이나 `--chars` 를 check 에만 붙이지 않는다. 고쳐도 `✗` 가 남은 채 끝내면 답 끝에 무엇이 남았는지 한 줄로 알린다. `△` 는 제안이다. 본문을 보고 고칠 만한 것만 고치고, 고치지 않아도 검사는 통과다. 답에 보이는 본문은 마지막으로 검사에 넘긴 본문과 글자 하나까지 같게 둔다. 보일 때 제목을 굵게 바꾸는 식으로 손대지 않는다. 출력에 `성장:` 으로 시작하는 줄이 있으면 본문과 떨어뜨려 답의 맨 끝에 그 줄만 그대로 옮긴다. 이 줄은 check 만 만들 수 있으니 지어내지 않고, 문서 본문에도 넣지 않는다. `[확인 필요: …]` 표시가 남았으면 모아서 보여 준다.
 6. 사용자가 다 쓴 글을 검토해 달라고 할 때만 `{run} review <본문 파일|-> --kind <종류> [--audience …] [--set …] [--source <원문 파일>]` 을 부른다. 원문은 과제 안내문이나 채용 공고처럼 글이 따라야 할 자료다. 앞선 대화를 모르는 서브에이전트를 새로 띄울 수 있으면 출력 전체를 그 에이전트에게 넘기고, 받은 지적을 그대로 보인다. 띄울 수 없으면 출력을 보여 주고 새 대화에 붙여 넣으라고 권한다. 지적대로 본문을 고칠지는 사용자에게 묻는다.
 7. 사용자가 말투나 모양이 마음에 안 든다고 하면 어느 축의 문제인지 짚고, 그 축의 다른 값으로 다시 조립해 대표 문단 하나를 견줘 보인다.
    - 계속 쓰고 싶어 하거나, 처음부터 "앞으로 이렇게 써 줘" 라고 하면 `{run} set <축> <값>` 으로 이 캐릭터의 프로필에 남긴다. 프로필에 남긴 값은 이 캐릭터를 쓰는 모든 폴더에서 먹는다. 이런 선호는 AGENTS.md 나 CLAUDE.md 같은 에이전트 지침 파일에 적지 않는다. 그 파일에 적으면 docs-suit 가 조립하는 값과 따로 놀아 축 값과 부딪친다.
@@ -2938,7 +2954,7 @@ def check_hint_text(a):
         cmd.append("--revise")
     line = " ".join(shlex.quote(x) for x in cmd)
     return ("\n---\n\n다 쓴 본문은 답으로 내기 전에 아래 명령으로 검사한다. 다른 명령과 잇지 않고 따로 부른다. "
-            "본문을 파일로 썼으면 `-` 자리에 파일 경로를 넘긴다. ✗ 가 나오면 한 번 고쳐 쓰고 다시 검사한다.\n\n"
+            "본문을 파일로 썼으면 `-` 자리에 파일 경로를 넘긴다. ✗ 가 나오면 한 번 고쳐 쓰고 다시 검사한다. 그래도 남은 ✗ 는 답에서 사용자에게 알린다.\n\n"
             f"```sh\n{line} <<'EOF'\n(본문 전체)\nEOF\n```\n")
 
 
@@ -3069,7 +3085,8 @@ def cmd_check(a, th):
         if a.no_record:
             return None
         try:
-            return record_check(th, a.profile, a.file, text, a.kind, checks, left, warn_stderr, len(hints))
+            return record_check(th, a.profile, a.file, text, a.kind, checks, left, warn_stderr, len(hints),
+                                used=checked_values(vals, checks, a.chars, _sets(a.set)))
         except (OSError, ValueError) as e:
             warn_stderr(f"성장 기록을 남기지 못했다. 검사 결과는 그대로 쓴다: {e}")
             return None
@@ -3083,13 +3100,15 @@ def cmd_check(a, th):
     kind_label = th.kinds[a.kind]["label"] if a.kind else "일반 글"
     print(f"검사 · {kind_label} · 독자 {', '.join(th.audiences[x]['label'] for x in auds) or '정하지 않음'}")
     for ax, ok, got in checks:
-        print(f"{'✓' if ok else '✗'} {check_label(th, ax)}: {got}" + ("" if ok else f". {check_hint(th, ax, vals)}"))
+        print(f"{'✓' if ok else '✗'} {check_label(th, ax)}: {got}" + ("" if ok else f". {check_hint(th, ax, vals, a.chars)}"))
     for _, lab, got, h in hints:
         print(f"△ {lab}: {got}. {h}")
     if hints:
         print("· △ 는 제안이다. 본문을 보고 고칠 만한 것만 고치고, 고치지 않아도 검사는 통과다")
     if not checks:
         print("· 잴 거리가 없다")
+    if any(not ok for _, ok, _ in checks):
+        print("· ✗ 는 고쳐 쓰고 같은 명령으로 다시 검사한다. 고치지 못하고 끝내면 남은 ✗ 를 답에서 사용자에게 알린다")
     if left:
         print(f"· [확인 필요] {left}곳이 남았다")
     if versus:
@@ -4557,7 +4576,7 @@ def selftest(th):
     for k, words in th.must.items():
         check(k in th.kinds, f"must 의 {k} 는 모르는 종류다")
         for w in words if k in th.kinds else []:
-            check(w in _body(th.kind_path(k)), f"must 의 {k} 낱말 {w} 가 그 종류의 틀에 없다")
+            check(w.split("|")[0] in _body(th.kind_path(k)), f"must 의 {k} 낱말 {w.split('|')[0]} 가 그 종류의 틀에 없다")
     if not problems:
         neutral = resolve(th)[0]
         for axis in AXES_ORDER:
@@ -4610,6 +4629,18 @@ def selftest(th):
         check(got.get("tells") is True, f"문장 안의 분량 괄호를 본문 속 글자수로 잡는다: {got}")
         got = {k: ok for k, ok, _ in check_doc(body + "\n(공백 포함 61자)\n", cv, None, "cover-letter", th)}
         check(got.get("tells:countline") is False, f"본문 끝에 적은 글자수 줄을 잡지 못한다: {got}")
+        gv = resolve(th, kind="guide")[0]
+        for body, want in (("## 빠른 시작\n\n1. 받는다.\n", True), ("## 사용 방법\n\n1. 받는다.\n", True),
+                           ("## 설치\n\n1. 받는다.\n", False)):
+            got = dict((k, (ok, v)) for k, ok, v in check_doc(body, gv, None, "guide", th))
+            check(got.get("kind", (None,))[0] is want and (want or got["kind"][1] == "빠짐: 빠른 시작"),
+                  f"가이드의 빠른 시작 절을 다른 이름으로 받지 못하거나 빠졌을 때 첫 이름을 알리지 않는다: {body!r} {got.get('kind')}")
+        used = checked_values({"length": ("page", "profile"), "register": ("plain", "profile")},
+                              [("length", False, ""), ("tells", True, "")], 900, {"length": "full"})
+        check(used == {"vals": {"length": "page"}, "limit": 900, "set": ["length"]}, f"성장 기록에 남길 검사 조건이 다르다: {used}")
+        check(check_hint(th, "length", {"length": ("page", "")}, 900).count("--set") == 0
+              and "length=full" in check_hint(th, "length", {"length": ("page", "")}),
+              "분량 안내가 명시한 글자수와 축 한도를 가리지 않는다")
         got = dict((k, (ok, v)) for k, ok, v in check_doc("목표를 정한다.\n", resolve(th, kind="design-doc")[0], None,
                                                            "design-doc", th))
         check(got.get("kind", (True, ""))[0] is False and "비목표" in got["kind"][1], f"틀이 정한 절이 빠진 것을 잡지 못한다: {got}")
@@ -4897,7 +4928,8 @@ def selftest(th):
             check(grow == Path(td) / "profile.growth.jsonl" and len(read_growth(grow)) == 2,
                   "환경 변수로 정한 프로필 옆에 성장 기록이 남지 않는다")
             entry = read_growth(grow)[0]
-            check(set(entry) == {"v", "at", "doc", "kind", "class", "checks", "hints", "unresolved", "chars"}
+            base = {"v", "at", "doc", "kind", "class", "checks", "hints", "unresolved", "chars"}
+            check(base <= set(entry) <= base | {"vals", "limit", "set"}
                   and entry["class"] == "developer" and str(td) not in json.dumps(entry),
                   f"성장 기록에 본문이나 경로가 남는다: {entry}")
             check(growth_state(th, read_growth(grow))["docs"] == 1, "같은 파일을 다시 검사했는데 문서가 두 건으로 셌다")
